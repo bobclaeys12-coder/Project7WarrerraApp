@@ -1,0 +1,185 @@
+import { describe, expect, it } from 'vitest'
+import fixture from './finished-battle.fixture.json'
+import { evaluatePool, isConsistent, poolSize, tierOf } from './loot'
+import { bestStep, compareBattles } from './sort'
+import { estimateEnds, formatDuration, ticksToWin } from './time'
+import type { PoolResult, RankEntry } from './types'
+
+const ranking = (...rows: [string, number, string | null][]): RankEntry[] =>
+  rows.map(([user, damage, itemCode], index) => ({ user, damage, itemCode, rank: index + 1 }))
+
+const extras = (result: PoolResult) =>
+  Object.fromEntries(result.steps.map((s) => [s.tier, s.kind === 'reach' ? s.extra : null]))
+
+const real: RankEntry[] = fixture.entries.map((row, index) => ({
+  user: `u${index + 1}`,
+  damage: row[0] as number,
+  itemCode: row[1] as string | null,
+  rank: index + 1,
+}))
+
+describe('real finished battle', () => {
+  const pool = { entries: real, players: fixture.players, items: 53 }
+
+  it('matches the pool size rule and the rank order', () => {
+    // damage of both rounds, from the battle record
+    const total = 3268297 + 2427164 + 19050043 + 1944939
+    expect(poolSize(total, 500_000)).toBe(53)
+    expect(real.filter((e) => e.itemCode).length).toBe(53)
+    expect(isConsistent(real)).toBe(true)
+  })
+
+  it('gives every requirement for someone without damage', () => {
+    const result = evaluatePool({ ...pool, me: 'nobody' })
+    expect(extras(result)).toEqual({ 2: 71_038, 3: 186_738, 4: 971_085, 5: null, 6: null })
+    expect(result.rank).toBeNull()
+    expect(result.anyHitEarnsItem).toBe(false)
+  })
+
+  it('knows what the players around a cutoff get', () => {
+    const last = evaluatePool({ ...pool, me: 'u53' })
+    expect(last).toMatchObject({ tier: 2, damage: 71_037, rank: 53 })
+    expect(last.safety).toEqual({ playersToPass: 1, lead: 71_037 - 70_089 })
+    const first = evaluatePool({ ...pool, me: 'u54' })
+    expect(first).toMatchObject({ tier: null, rank: 54, next: { tier: 2, extra: 949, itemCode: 'boots2' } })
+  })
+
+  it('reports the top tier in this pool as done', () => {
+    const top = evaluatePool({ ...pool, me: 'u9' })
+    expect(top).toMatchObject({ tier: 4, atTop: true, next: null })
+    expect(extras(top)).toEqual({ 5: null, 6: null })
+  })
+})
+
+describe('loot calculation', () => {
+  it('follows the example from the brief, plus one to pass instead of tie', () => {
+    const result = evaluatePool({
+      entries: ranking(
+        ['a', 90_000, 'sniper'],
+        ['b', 50_000, 'pants4'],
+        ['c', 40_000, 'rifle'],
+        ['d', 30_000, 'boots3'],
+        ['me', 10_000, 'gun'],
+      ),
+      me: 'me',
+      players: 5,
+      items: 5,
+    })
+    expect(result.tier).toBe(2)
+    expect(extras(result)).toEqual({ 3: 20_001, 4: 40_001, 5: null, 6: null })
+  })
+
+  it('needs one more damage when tied with the lowest holder', () => {
+    const result = evaluatePool({
+      entries: ranking(['a', 500, 'boots3'], ['me', 500, 'boots2']),
+      me: 'me',
+      players: 2,
+      items: 2,
+    })
+    expect(result.next).toEqual({ tier: 3, extra: 1, itemCode: 'boots3' })
+  })
+
+  it('uses the lowest of several tied holders', () => {
+    const result = evaluatePool({
+      entries: ranking(['a', 500, 'boots3'], ['b', 500, 'gloves3'], ['me', 20, null]),
+      me: 'me',
+      players: 3,
+      items: 2,
+    })
+    expect(result.steps[1]).toMatchObject({ tier: 3, extra: 481, cutoffRank: 2, itemCode: 'gloves3' })
+  })
+
+  it('says any hit earns an item only when items outnumber players', () => {
+    const entries = ranking(['a', 500, 'boots3'], ['b', 100, 'gun'])
+    const more = evaluatePool({ entries, me: 'me', players: 2, items: 3 })
+    expect(more.anyHitEarnsItem).toBe(true)
+    expect(more.next).toEqual({ tier: null, extra: 1, itemCode: null })
+    const equal = evaluatePool({ entries, me: 'me', players: 2, items: 2 })
+    expect(equal.anyHitEarnsItem).toBe(false)
+    expect(equal.next).toEqual({ tier: 2, extra: 101, itemCode: 'gun' })
+  })
+
+  it('handles a pool without items', () => {
+    const result = evaluatePool({ entries: ranking(['a', 50, null]), me: 'me', players: 1, items: 0 })
+    expect(result.steps.every((s) => s.kind === 'absent')).toBe(true)
+    expect(result).toMatchObject({ next: null, atTop: false, tier: null })
+  })
+
+  it('uses my known damage when my entry is below the loaded part', () => {
+    const result = evaluatePool({
+      entries: ranking(['a', 500, 'boots2'], ['b', 400, null]),
+      me: 'me',
+      myDamage: 100,
+      players: 90,
+      items: 1,
+    })
+    expect(result).toMatchObject({ damage: 100, next: { tier: 2, extra: 401 } })
+  })
+
+  it('never guesses the tier of an unknown item', () => {
+    expect(tierOf('laser7')).toBeNull()
+    const entries = ranking(['a', 900, 'laser7'], ['me', 500, 'boots3'])
+    const other = evaluatePool({ entries, me: 'me', players: 2, items: 2 })
+    expect(other.unknownItems).toEqual(['laser7'])
+    const mine = evaluatePool({ entries, me: 'a', players: 2, items: 2 })
+    expect(mine).toMatchObject({ tier: null, itemCode: 'laser7', steps: [], atTop: false })
+  })
+
+  it('ranks weapons with gear of the same colour', () => {
+    expect(['knife', 'gun', 'rifle', 'sniper', 'tank', 'jet'].map(tierOf)).toEqual([1, 2, 3, 4, 5, 6])
+    expect(['helmet6', 'chest5', 'case2', 'boots7'].map(tierOf)).toEqual([6, 5, null, null])
+  })
+
+  it('spots a ranking that changed while loading', () => {
+    expect(isConsistent(ranking(['a', 9, 'boots3'], ['b', 8, 'boots4']))).toBe(false)
+    expect(isConsistent(ranking(['a', 9, null], ['b', 8, 'boots2']))).toBe(false)
+    expect(isConsistent(ranking(['a', 9, 'jet'], ['b', 8, 'gun'], ['c', 7, null]))).toBe(true)
+  })
+})
+
+describe('sorting', () => {
+  const pool = (over: Partial<PoolResult>): PoolResult => ({
+    damage: 0, rank: null, tier: null, itemCode: null, steps: [], next: null, atTop: false,
+    anyHitEarnsItem: false, safety: null, items: 0, players: 0, unknownItems: [], ...over,
+  })
+  const near = { round: pool({ next: { tier: 3, extra: 50, itemCode: 'rifle' } }), battle: pool({ next: { tier: 2, extra: 900, itemCode: 'gun' } }) }
+  const far = { round: pool({ atTop: true, tier: 5 }), battle: pool({ next: { tier: 4, extra: 70, itemCode: 'pants4' } }) }
+  const top = { round: pool({ atTop: true }), battle: pool({ atTop: true }) }
+  const none = { round: null, battle: null }
+
+  it('picks the cheapest step and says where it is', () => {
+    expect(bestStep(near)).toEqual({ scope: 'round', tier: 3, extra: 50, itemCode: 'rifle' })
+    expect(bestStep(far)).toEqual({ scope: 'battle', tier: 4, extra: 70, itemCode: 'pants4' })
+  })
+
+  it('puts finished battles below reachable ones, and missing data last', () => {
+    expect([none, top, far, near].sort(compareBattles)).toEqual([near, far, top, none])
+  })
+})
+
+describe('time estimate', () => {
+  const rules = { pointsToWin: 300, tickPoints: { 1: 1, 100: 2, 200: 3, 300: 4, 400: 5, 500: 6 } }
+
+  it('counts ticks with rising points per tick', () => {
+    expect(ticksToWin(299, 299, rules)).toBe(1)
+    expect(ticksToWin(278, 278, rules)).toBe(8) // 3 per tick: 302
+    expect(ticksToWin(0, 0, rules)).toBe(184) // 100×1 + 50×2 + 34×3
+  })
+
+  const base = { attackerPoints: 278, defenderPoints: 0, roundsToWin: 2, nextTickAt: 60_000, now: 0 }
+
+  it('ends the battle with the round when the leader needs no more wins', () => {
+    const ends = estimateEnds({ ...base, attackerWins: 1, defenderWins: 1 }, rules)
+    expect(ends.round).toBe(60_000 + 7 * 120_000)
+    expect(ends.battle).toBe(ends.round)
+  })
+
+  it('adds a full round when the leader needs one more', () => {
+    const ends = estimateEnds({ ...base, attackerWins: 0, defenderWins: 1 }, rules)
+    expect(ends.battle - ends.round).toBe(184 * 120_000)
+  })
+
+  it('formats durations', () => {
+    expect([0, 59, 60, 125].map((m) => formatDuration(m * 60_000))).toEqual(['0m', '59m', '1h', '2h 5m'])
+  })
+})
