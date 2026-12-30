@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ApiError } from '../api/client'
 import { loadGear } from '../api/gear'
 import type { GearSnapshot } from '../api/gear'
 import type { Player } from '../api/load'
-import { BATTLE_BONUS, gearCost } from '../core/gear'
+import { BATTLE_BONUS, gearCost, limitsOf, parsePercent } from '../core/gear'
+import type { Limits } from '../core/gear'
 import { TIER_NAME, tierOf } from '../core/loot'
 import { brief, coins, count, itemName } from '../format'
 import { read, write } from '../storage'
@@ -20,15 +21,17 @@ function pieceName(code: string): string {
 /** What 1,000 damage costs with my usual gear. Worked out once, then only when asked. */
 export default function GearCost({
   player,
-  onLimit,
+  onLimits,
 }: {
   player: Player
-  /** gets the damage per gold up to which my gear pays off; null when not known */
-  onLimit: (limit: number | null) => void
+  /** gets which damage per gold is worth it with my gear; null when not known */
+  onLimits: (limits: Limits | null) => void
 }) {
   const [gear, setGear] = useState<GearSnapshot | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  /** my highest battle bonus, as typed */
+  const [bestText, setBestText] = useState(() => read<string>('best-bonus') ?? '')
 
   const calculate = useCallback(async () => {
     setBusy(true)
@@ -50,9 +53,14 @@ export default function GearCost({
     else void calculate()
   }, [player.id, calculate])
 
-  const cost = gear && gearCost(gear.stats, gear.pieces, gear.ammo, gear.prices)
-  const limit = cost?.breakEven ?? null
-  useEffect(() => onLimit(limit), [limit, onLimit])
+  const bestPercent = parsePercent(bestText)
+  const { cost, best, limits } = useMemo(() => {
+    const costAt = (bonus: number) => gear && gearCost(gear.stats, gear.pieces, gear.ammo, gear.prices, bonus)
+    const cost = costAt(BATTLE_BONUS)
+    const best = bestPercent === null ? null : costAt(bestPercent / 100)
+    return { cost, best, limits: cost && limitsOf(cost, best) }
+  }, [gear, bestPercent])
+  useEffect(() => onLimits(limits), [limits, onLimits])
 
   const headline = cost
     ? cost.per1k === null || cost.breakEven === null
@@ -63,9 +71,12 @@ export default function GearCost({
       : 'not known'
 
   return (
-    <details className="panel">
+    <div className="panel gear-panel">
+    <details>
       <summary>
-        My gear: <strong>{headline}</strong>
+        <span>
+          My gear at {Math.round(BATTLE_BONUS * 100)}%: <strong>{headline}</strong>
+        </span>
       </summary>
       {error && (
         <p className="warn" role="alert">
@@ -76,9 +87,22 @@ export default function GearCost({
         <>
           {cost.breakEven !== null && (
             <p>
-              Hitting for loot pays off below <strong>{count(cost.breakEven)} damage per gold</strong>. Above
-              that, your gear costs more than the loot is worth. The /g numbers
-              on the battles are green below this limit and red above it.
+              The /g numbers on the battles are <span className="is-profit">green</span> up to{' '}
+              {count(cost.breakEven)}: the loot pays for your gear.
+              {limits?.cheaper != null && (
+                <>
+                  {' '}
+                  They are <span className="is-cheaper">yellow</span>{' '}
+                  {limits.cheaper === Infinity ? 'above that' : `up to ${count(limits.cheaper)}`}: it costs
+                  gold, but per 1k damage less than your best battle without loot.
+                </>
+              )}
+              {limits?.cheaper !== Infinity && (
+                <>
+                  {' '}
+                  Above that they are <span className="is-loss">red</span>.
+                </>
+              )}
             </p>
           )}
           <table>
@@ -110,5 +134,32 @@ export default function GearCost({
         {busy ? 'Calculating…' : 'Recalculate with the gear I wear now'}
       </button>
     </details>
+      <div className="best">
+        <label htmlFor="best-bonus">My best battle:</label>
+        <input
+          id="best-bonus"
+          className="best__input"
+          value={bestText}
+          inputMode="decimal"
+          autoComplete="off"
+          placeholder="70"
+          onChange={(event) => {
+            setBestText(event.target.value)
+            write('best-bonus', event.target.value)
+          }}
+        />
+        <span>%</span>
+        {best?.per1k != null && limits?.cheaper != null ? (
+          <strong>
+            {coins(best.per1k)} coins/1k ·{' '}
+            {limits.cheaper === Infinity ? 'any loot' : `limit ${brief(limits.cheaper)}/g`}
+          </strong>
+        ) : (
+          bestPercent === null && (
+            <span className="muted">{bestText.trim() ? 'Enter a number' : 'Enter your highest bonus'}</span>
+          )
+        )}
+      </div>
+    </div>
   )
 }

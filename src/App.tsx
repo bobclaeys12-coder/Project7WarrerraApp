@@ -4,6 +4,7 @@ import BattleCard, { poolsOf } from './components/BattleCard'
 import GearCost from './components/GearCost'
 import PlayerForm from './components/PlayerForm'
 import TierChart from './components/TierChart'
+import type { Limits } from './core/gear'
 import { compareBattles } from './core/sort'
 import { formatDuration } from './core/time'
 import { read, write } from './storage'
@@ -13,8 +14,8 @@ export default function App() {
   const [player, setPlayer] = useState<Player | null>(() => read<Player>('player'))
   const [onlyMine, setOnlyMine] = useState(() => read<boolean>('only-mine') ?? false)
   const { snapshot, error, loading, refresh } = useSnapshot(player)
-  /** damage per gold up to which my gear pays off; null when not known */
-  const [limit, setLimit] = useState<number | null>(null)
+  /** which damage per gold is worth it with my gear; null when not known */
+  const [limits, setLimits] = useState<Limits | null>(null)
   const [now, setNow] = useState(Date.now)
 
   useEffect(() => {
@@ -76,7 +77,7 @@ export default function App() {
             </label>
           )}
         </div>
-        {player && <GearCost key={player.id} player={player} onLimit={setLimit} />}
+        {player && <GearCost key={player.id} player={player} onLimits={setLimits} />}
         <TierChart />
         {error && (
           <p className="error" role="alert">
@@ -93,7 +94,7 @@ export default function App() {
         )}
         <div className="cards">
           {battles.map((battle) => (
-            <BattleCard key={battle.id} battle={battle} prices={snapshot!.prices} limit={limit} now={time} />
+            <BattleCard key={battle.id} battle={battle} prices={snapshot!.prices} limits={limits} now={time} />
           ))}
         </div>
         {snapshot && (

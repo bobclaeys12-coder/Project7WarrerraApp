@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { loadGear } from '../api/gear'
 import type { Batch, Reply } from '../api/client'
 import { coins, millions } from '../format'
-import { damagePerHit, gearCost } from './gear'
+import { damagePerHit, gearCost, limitsOf, parsePercent, verdictOf } from './gear'
 
 const stats = { attack: 1000, criticalChance: 50, criticalDamages: 200, precision: 90, dodge: 40 }
 
@@ -39,6 +39,37 @@ describe('gear cost', () => {
   })
 })
 
+describe('limits', () => {
+  // 1,000 damage per hit without bonus; 0.46 coins per hit
+  const plain = { attack: 1000, criticalChance: 0, criticalDamages: 0, precision: 100, dodge: 0 }
+  const at = (bonus?: number) =>
+    gearCost(plain, [{ slot: 'weapon', code: 'sniper', maxState: 100 }], null, { sniper: 46 }, bonus)
+
+  it('compares the net cost of loot damage with my best battle', () => {
+    // 0.40 per 1k at 15%, 0.23 per 1k at 100%: loot may cost up to 0.17 net less gold
+    const limits = limitsOf(at(), at(1))!
+    expect(limits.profit).toBeCloseTo(2500)
+    expect(limits.cheaper).toBeCloseTo(1000 / 0.17)
+    // exactly at that limit both cost the same per 1k
+    expect(at().per1k! - 1000 / limits.cheaper!).toBeCloseTo(at(1).per1k!)
+    expect([2400, 2600, 5800, 5900].map((r) => verdictOf(r, limits))).toEqual([
+      'profit', 'cheaper', 'cheaper', 'loss',
+    ])
+  })
+  it('makes any loot worth it when the best battle has no higher bonus', () => {
+    expect(verdictOf(1e9, limitsOf(at(), at(0.15)))).toBe('cheaper')
+  })
+  it('knows only profit and loss without a best bonus, and nothing without prices', () => {
+    expect(verdictOf(2600, limitsOf(at(), null))).toBe('loss')
+    expect(limitsOf(gearCost(plain, [{ slot: 'weapon', code: 'x', maxState: 100 }], null, {}), null)).toBeNull()
+    expect(verdictOf(1, null)).toBeNull()
+  })
+  it('reads a typed percentage', () => {
+    expect(['70', ' 72,5 %', '72.5', '0'].map(parsePercent)).toEqual([70, 72.5, 72.5, 0])
+    expect(['', 'abc', '-5', '5000'].map(parsePercent)).toEqual([null, null, null, null])
+  })
+})
+
 describe('loading my gear', () => {
   const answers: Record<string, unknown> = {
     'inventory.fetchCurrentEquipment': { weapon: { code: 'sniper', maxState: 100 }, boots: { code: 'boots4', maxState: 100 }, ammo: 'ammo' },
@@ -68,6 +99,7 @@ describe('loading my gear', () => {
 })
 
 it('formats millions and small amounts', () => {
-  expect([400_000, 600_000, 1_499_999, 2_345_678_901].map(millions)).toEqual(['<1M', '1M', '1M', '2,346M'])
+  expect([400_000, 600_000, 1_499_999, 999_400_000].map(millions)).toEqual(['<1M', '1M', '1M', '999M'])
+  expect([999_600_000, 1_255_000_000, 12_340_000_000].map(millions)).toEqual(['1.0B', '1.3B', '12.3B'])
   expect([0.0342, 1.66, 12.3, 640.2].map(coins)).toEqual(['0.034', '1.7', '12', '640'])
 })

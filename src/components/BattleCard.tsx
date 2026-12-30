@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { CSSProperties } from 'react'
 import type { BattleView, SideView } from '../api/load'
+import type { Limits } from '../core/gear'
 import { bestStep } from '../core/sort'
 import type { Prices } from '../core/sort'
 import { formatDuration } from '../core/time'
@@ -17,12 +18,12 @@ export function poolsOf(battle: BattleView) {
 export default function BattleCard({
   battle,
   prices,
-  limit,
+  limits,
   now,
 }: {
   battle: BattleView
   prices: Prices
-  limit: number | null
+  limits: Limits | null
   now: number
 }) {
   const [open, setOpen] = useState(false)
@@ -61,14 +62,14 @@ export default function BattleCard({
       <Score battle={battle} />
 
       <div className="pools">
-        <PoolBlock title="Round" pool={battle.round} prices={prices} limit={limit} best={best?.scope === 'round' ? best : null} />
-        <PoolBlock title="Battle" pool={battle.battle} prices={prices} limit={limit} best={best?.scope === 'battle' ? best : null} />
+        <PoolBlock title="Round" pool={battle.round} prices={prices} limits={limits} best={best?.scope === 'round' ? best : null} />
+        <PoolBlock title="Battle" pool={battle.battle} prices={prices} limits={limits} best={best?.scope === 'battle' ? best : null} />
       </div>
 
       {open && hasDetails && (
         <div className="details">
-          <PoolDetails title="Active round" pool={battle.round} prices={prices} limit={limit} />
-          <PoolDetails title="Whole battle" pool={battle.battle} prices={prices} limit={limit} />
+          <PoolDetails title="Active round" pool={battle.round} prices={prices} limits={limits} />
+          <PoolDetails title="Whole battle" pool={battle.battle} prices={prices} limits={limits} />
         </div>
       )}
     </article>

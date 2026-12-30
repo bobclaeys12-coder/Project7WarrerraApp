@@ -57,6 +57,8 @@ export function gearCost(
   pieces: GearPiece[],
   ammo: string | null,
   prices: Record<string, number>,
+  /** as a fraction: 0.15 is +15% */
+  bonus: number = BATTLE_BONUS,
 ): GearCost {
   const lines = pieces.map(({ slot, code, maxState }): CostLine => {
     const price = prices[code]
@@ -65,7 +67,7 @@ export function gearCost(
   })
   if (ammo !== null) lines.push({ slot: 'ammo', code: ammo, perHit: prices[ammo] ?? null })
 
-  const damage = damagePerHit(stats) * (1 + BATTLE_BONUS)
+  const damage = damagePerHit(stats) * (1 + bonus)
   let total: number | null = 0
   for (const line of lines) total = total === null || line.perHit === null ? null : total + line.perHit
   const known = total !== null && total > 0 && damage > 0
@@ -75,4 +77,43 @@ export function gearCost(
     per1k: known ? (total! / damage) * 1000 : null,
     breakEven: known ? damage / total! : null,
   }
+}
+
+/** Damage per gold gained, up to which loot is worth hitting for. */
+export interface Limits {
+  /** the loot pays for the gear */
+  profit: number
+  /**
+   * The loot does not pay for the gear, but damage is still cheaper than in my best
+   * battle without loot. Infinity when any loot makes it cheaper; null when not set.
+   */
+  cheaper: number | null
+}
+
+/**
+ * I use up my health anyway, if need be in the battle with my highest bonus and no loot.
+ * Hitting for loot is the better deal while
+ *   cost per 1k here - gold gained per 1k < cost per 1k in that best battle.
+ */
+export function limitsOf(loot: GearCost, best: GearCost | null): Limits | null {
+  if (loot.per1k === null || loot.breakEven === null) return null
+  if (best === null || best.per1k === null) return { profit: loot.breakEven, cheaper: null }
+  const saved = loot.per1k - best.per1k
+  return { profit: loot.breakEven, cheaper: saved > 0 ? 1000 / saved : Infinity }
+}
+
+export type Verdict = 'profit' | 'cheaper' | 'loss'
+
+export function verdictOf(perGold: number, limits: Limits | null): Verdict | null {
+  if (limits === null) return null
+  if (perGold <= limits.profit) return 'profit'
+  return limits.cheaper !== null && perGold <= limits.cheaper ? 'cheaper' : 'loss'
+}
+
+/** "70", "72,5" or "72.5%" → percent; null when it is not a usable bonus. */
+export function parsePercent(text: string): number | null {
+  const clean = text.trim().replace(/\s*%$/, '').replace(',', '.')
+  if (!/^\d+(\.\d*)?$/.test(clean)) return null
+  const value = Number(clean)
+  return value <= 1000 ? value : null
 }

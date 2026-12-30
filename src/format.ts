@@ -5,9 +5,12 @@ const short = new Intl.NumberFormat('en-US', { notation: 'compact', maximumSigni
 /** 12,345 → "12K", for places where the exact number does not matter. */
 export const brief = (value: number): string => short.format(value)
 
-/** To the nearest million, e.g. "123M". */
-export const millions = (value: number): string =>
-  value < 500_000 ? '<1M' : `${count(value / 1e6)}M`
+/** To the nearest million, e.g. "123M"; from a billion with one decimal, e.g. "1.3B". */
+export function millions(value: number): string {
+  if (value < 500_000) return '<1M'
+  // 999.5M and up would round to "1,000M"
+  return value >= 999_500_000 ? `${(value / 1e9).toFixed(1)}B` : `${count(value / 1e6)}M`
+}
 
 const smallMoney = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 2 })
 /** Small amounts keep two meaningful digits: 0.034, 1.7, 12. */

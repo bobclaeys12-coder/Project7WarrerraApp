@@ -1,4 +1,6 @@
 import type { Pool } from '../api/load'
+import { verdictOf } from '../core/gear'
+import type { Limits, Verdict } from '../core/gear'
 import { TIER_NAME } from '../core/loot'
 import { damagePerGold } from '../core/sort'
 import type { BestStep, Prices } from '../core/sort'
@@ -9,15 +11,21 @@ export function TierTag({ tier }: { tier: Tier }) {
   return <span className={`tier tier--${tier}`}>{TIER_NAME[tier]}</span>
 }
 
-/** Green when my gear costs less than the gold gained, red when it costs more. */
-function ratioClass(perGold: number, limit: number | null): string {
-  if (limit === null) return ''
-  return perGold <= limit ? 'is-profit' : 'is-loss'
+const VERDICT: Record<Verdict, { className: string; text: string }> = {
+  profit: { className: 'is-profit', text: 'the loot pays for my gear' },
+  cheaper: { className: 'is-cheaper', text: 'costs gold, but less than my best battle without loot' },
+  loss: { className: 'is-loss', text: 'costs more than my best battle without loot' },
 }
-function ratioTitle(perGold: number, limit: number | null): string {
+function ratioClass(perGold: number, limits: Limits | null): string {
+  const verdict = verdictOf(perGold, limits)
+  return verdict === null ? '' : VERDICT[verdict].className
+}
+function ratioTitle(perGold: number, limits: Limits | null): string {
   const base = 'Damage per gold gained'
-  if (limit === null) return base
-  return `${base}: ${perGold <= limit ? 'profit' : 'loss'} with my gear`
+  const verdict = verdictOf(perGold, limits)
+  if (verdict === null) return base
+  if (verdict === 'loss' && limits?.cheaper == null) return `${base}: the loot does not pay for my gear`
+  return `${base}: ${VERDICT[verdict].text}`
 }
 
 /** My damage and the next two items; `best` marks the step this battle is ordered by. */
@@ -25,14 +33,14 @@ export default function PoolBlock({
   title,
   pool,
   prices,
-  limit,
+  limits,
   best,
 }: {
   title: string
   pool: Pool | null
   prices: Prices
-  /** damage per gold up to which my gear pays off; null when not known */
-  limit: number | null
+  /** which damage per gold is worth it with my gear; null when not known */
+  limits: Limits | null
   best: BestStep | null
 }) {
   return (
@@ -49,7 +57,7 @@ export default function PoolBlock({
       {pool === null ? (
         <p className="muted">No active round</p>
       ) : pool.ok ? (
-        <NextSteps result={pool.result} prices={prices} limit={limit} best={best} />
+        <NextSteps result={pool.result} prices={prices} limits={limits} best={best} />
       ) : (
         <p className="warn">{pool.message}</p>
       )}
@@ -60,12 +68,12 @@ export default function PoolBlock({
 function NextSteps({
   result,
   prices,
-  limit,
+  limits,
   best,
 }: {
   result: PoolResult
   prices: Prices
-  limit: number | null
+  limits: Limits | null
   best: BestStep | null
 }) {
   const { next, itemCode, anyHitEarnsItem, atTop, unknownItems } = result
@@ -83,7 +91,7 @@ function NextSteps({
             <TierTag tier={step.tier} />
             <strong>+{count(step.extra)}</strong>
             {perGold !== null && (
-              <span className={`ratio ${ratioClass(perGold, limit)}`} title={ratioTitle(perGold, limit)}>
+              <span className={`ratio ${ratioClass(perGold, limits)}`} title={ratioTitle(perGold, limits)}>
                 {brief(perGold)}/g
               </span>
             )}
@@ -99,12 +107,12 @@ export function PoolDetails({
   title,
   pool,
   prices,
-  limit,
+  limits,
 }: {
   title: string
   pool: Pool | null
   prices: Prices
-  limit: number | null
+  limits: Limits | null
 }) {
   if (!pool?.ok) return null
   const { steps, itemCode, unknownItems } = pool.result
@@ -135,7 +143,7 @@ export function PoolDetails({
                     {perGold !== null && (
                       <>
                         {' · '}
-                        <span className={ratioClass(perGold, limit)} title={ratioTitle(perGold, limit)}>
+                        <span className={ratioClass(perGold, limits)} title={ratioTitle(perGold, limits)}>
                           {count(perGold)} dmg/g
                         </span>
                       </>
