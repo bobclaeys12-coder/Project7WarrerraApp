@@ -12,25 +12,20 @@ export interface RankEntry {
   itemCode: string | null
 }
 
+export interface ReachStep {
+  kind: 'reach'
+  tier: Tier
+  extra: number
+  cutoffDamage: number
+  cutoffRank: number
+  /** what I would get: loot goes by rank, so passing this player gives me their item */
+  itemCode: string
+}
+
 export type Step =
-  | {
-      kind: 'reach'
-      tier: Tier
-      extra: number
-      cutoffDamage: number
-      cutoffRank: number
-      /** what I would get: loot goes by rank, so passing this player gives me their item */
-      itemCode: string
-    }
+  | ReachStep
   /** nobody holds this tier: no such item is in the pool right now */
   | { kind: 'absent'; tier: Tier }
-
-export interface Safety {
-  /** this many players must pass me before I drop out of my tier */
-  playersToPass: number
-  /** my damage minus that of the first player just below my tier; null when there is nobody */
-  lead: number | null
-}
 
 export interface PoolResult {
   damage: number
@@ -40,13 +35,12 @@ export interface PoolResult {
   itemCode: string | null
   /** every tier above mine, lowest first */
   steps: Step[]
-  /** the cheapest step up; null when there is none */
-  next: { tier: Tier | null; extra: number; itemCode: string | null } | null
+  /** the first two tiers above mine that are in the pool */
+  next: ReachStep[]
   /** I hold the best tier that is in this pool */
   atTop: boolean
   /** more items than players: any hit currently earns an item */
   anyHitEarnsItem: boolean
-  safety: Safety | null
   items: number
   players: number
   /** item codes this app does not know; their tier is never guessed */

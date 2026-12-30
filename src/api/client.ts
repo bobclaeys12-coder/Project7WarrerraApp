@@ -8,8 +8,11 @@ const READ_CALLS = [
   'country.getAllCountries',
   'gameConfig.getGameConfig',
   'gameStat.getEquipmentAvgByCode',
+  'inventory.fetchCurrentEquipment',
+  'itemTrading.getPrices',
   'region.getById',
   'search.searchAnything',
+  'user.getUserById',
   'user.getUserLite',
 ] as const
 export type ReadCall = (typeof READ_CALLS)[number]

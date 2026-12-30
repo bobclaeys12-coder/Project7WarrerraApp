@@ -119,31 +119,31 @@ function pretend(battles: unknown[], world: World): Batch & { calls: Call[] } {
   return Object.assign(async (list: Call[]) => list.map(answer), { calls })
 }
 
-const load = (batch: Batch, me: string | null = 'me') => loadSnapshot(batch, data, me, new Map(), noFacts(), () => 0)
+const load = (batch: Batch, me: string | null = 'me') => loadSnapshot(batch, data, me, noFacts(), () => 0)
 
 describe('loading a snapshot', () => {
   const merged: Row[] = [['a', 500, 'boots4'], ['b', 300, 'gun'], ['me', 150], ['c', 50]]
 
-  it('combines round, battle, side, names and time', async () => {
+  it('combines round, battle, names and time', async () => {
     const batch = pretend([battle('x')], {
-      rankings: { 'x:merged': merged, 'x-r:merged': merged, 'x:attacker': [['a', 500], ['me', 150]], 'x:defender': [['b', 300]] },
+      rankings: { 'x:merged': merged, 'x-r:merged': merged },
       myTotals: { x: 150 },
     })
     const { battles } = await load(batch)
     const view = battles[0]!
     expect(view.attacker).toEqual({ country: 'Alphaland', wins: 1, points: 10, bounty: 0.5 })
     expect(view.defender.bounty).toBeNull()
-    expect(view).toMatchObject({ fought: true, roundNumber: 2, mySide: { side: 'attacker', mixed: false } })
-    expect(view.battle).toMatchObject({ ok: true, result: { damage: 150, rank: 3, items: 2, next: { tier: 2, extra: 151 } } })
+    expect(view).toMatchObject({ fought: true, pointsToWin: 300, roundDamage: 1000 })
+    expect(view.battle).toMatchObject({ ok: true, result: { damage: 150, rank: 3, items: 2, next: [{ tier: 2, extra: 151 }, { tier: 4, extra: 351 }] } })
     expect(view.round).toMatchObject({ ok: true, result: { items: 5 } })
-    expect(view.ends!.battle).toBe(view.ends!.round)
+    expect(view.roundEnds).toBeGreaterThan(60_000)
   })
 
   it('names the defended region and prices the item I would get', async () => {
     const batch = pretend([battle('x')], { rankings: { 'x:merged': merged, 'x-r:merged': merged }, myTotals: { x: 150 } })
     const snapshot = await load(batch)
     expect(snapshot.battles[0]!.region).toBe('Region r1')
-    expect(snapshot.battles[0]!.battle).toMatchObject({ result: { next: { itemCode: 'gun' } } })
+    expect(snapshot.battles[0]!.battle).toMatchObject({ result: { next: [{ itemCode: 'gun' }, { itemCode: 'boots4' }] } })
     // no price known for boots4: left out, not shown as 0
     expect(snapshot.prices).toEqual({ gun: 5.5 })
   })
@@ -164,20 +164,12 @@ describe('loading a snapshot', () => {
     const world: World = { rankings: { 'x:merged': [['a', 5, 'gun']], 'x-r:merged': [] } }
     const asked = async (time: number) => {
       const batch = pretend([battle('x')], world)
-      await loadSnapshot(batch, data, 'me', new Map(), facts, () => time)
+      await loadSnapshot(batch, data, 'me', facts, () => time)
       return batch.calls.map((c) => c.name).filter((n) => /region|gameStat/.test(n))
     }
     expect(await asked(0)).toEqual(['region.getById', 'gameStat.getEquipmentAvgByCode'])
     expect(await asked(59 * 60_000)).toEqual([])
     expect(await asked(60 * 60_000)).toEqual(['gameStat.getEquipmentAvgByCode'])
-  })
-
-  it('recognises damage for both sides', async () => {
-    const batch = pretend([battle('x')], {
-      rankings: { 'x:merged': merged, 'x-r:merged': merged, 'x:attacker': [['me', 50]], 'x:defender': [['me', 100]] },
-      myTotals: { x: 150 },
-    })
-    expect((await load(batch)).battles[0]!.mySide).toEqual({ side: 'defender', mixed: true })
   })
 
   it('keeps paging the round until I am found, and stops at the end of the loot otherwise', async () => {
@@ -197,7 +189,7 @@ describe('loading a snapshot', () => {
   it('shows a requirement, not an error, for a battle without my damage', async () => {
     const batch = pretend([battle('x')], { rankings: { 'x:merged': [['a', 500, 'boots4']], 'x-r:merged': [] } })
     const view = (await load(batch)).battles[0]!
-    expect(view).toMatchObject({ fought: false, mySide: null })
+    expect(view).toMatchObject({ fought: false })
     expect(view.battle).toMatchObject({ result: { damage: 0, anyHitEarnsItem: true } })
   })
 
@@ -222,20 +214,7 @@ describe('loading a snapshot', () => {
 
   it('handles a battle between rounds', async () => {
     const batch = pretend([battle('x', { currentRound: undefined })], { rankings: { 'x:merged': merged } })
-    expect((await load(batch)).battles[0]).toMatchObject({ round: null, ends: null, roundNumber: null })
-  })
-
-  it('looks up my side again only after new damage', async () => {
-    const world: World = {
-      rankings: { 'x:merged': merged, 'x-r:merged': merged, 'x:attacker': [['me', 150]], 'x:defender': [] },
-      myTotals: { x: 150 },
-    }
-    const cache = new Map()
-    await loadSnapshot(pretend([battle('x')], world), data, 'me', cache)
-    const second = pretend([battle('x')], world)
-    const snapshot = await loadSnapshot(second, data, 'me', cache)
-    expect(second.calls.some((c) => c.input.side === 'attacker')).toBe(false)
-    expect(snapshot.battles[0]!.mySide?.side).toBe('attacker')
+    expect((await load(batch)).battles[0]).toMatchObject({ round: null, roundEnds: null, roundDamage: null })
   })
 })
 

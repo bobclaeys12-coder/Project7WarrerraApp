@@ -1,12 +1,11 @@
+import { useState } from 'react'
+import type { CSSProperties } from 'react'
 import type { BattleView, SideView } from '../api/load'
 import { bestStep } from '../core/sort'
-import type { Scope } from '../core/sort'
+import type { Prices } from '../core/sort'
 import { formatDuration } from '../core/time'
-import { count, itemName, price } from '../format'
-import PoolBlock, { TierTag } from './PoolBlock'
-import type { Prices } from './PoolBlock'
-
-const SCOPE: Record<Scope, string> = { round: 'Active round', battle: 'Whole battle' }
+import { bounty, millions } from '../format'
+import PoolBlock, { PoolDetails } from './PoolBlock'
 
 export function poolsOf(battle: BattleView) {
   return {
@@ -18,104 +17,120 @@ export function poolsOf(battle: BattleView) {
 export default function BattleCard({
   battle,
   prices,
+  limit,
   now,
 }: {
   battle: BattleView
   prices: Prices
+  limit: number | null
   now: number
 }) {
-  const { attacker, defender, ends, mySide } = battle
+  const [open, setOpen] = useState(false)
+  const best = bestStep(poolsOf(battle), prices)
+  const region = battle.region ?? 'Unknown region'
+  const hasDetails = battle.battle.ok || !!battle.round?.ok
   return (
     <article className="card">
       <header className="card__head">
-        <h2>{battle.region ?? 'Unknown region'}</h2>
-        <a href={`https://app.warera.io/battle/${battle.id}`} target="_blank" rel="noreferrer">
+        <h2>{region}</h2>
+        <a
+          className="open-game"
+          href={`https://app.warera.io/battle/${battle.id}`}
+          target="_blank"
+          rel="noreferrer"
+          aria-label={`Open ${region} in game`}
+        >
           Open in game
         </a>
+        <div className="card__side">
+          {battle.roundEnds !== null && <EndsIn ms={battle.roundEnds - now} />}
+          {hasDetails && (
+            <button
+              type="button"
+              className="link more"
+              aria-expanded={open}
+              aria-label={`Details for ${region}`}
+              onClick={() => setOpen(!open)}
+            >
+              Details <span aria-hidden="true">{open ? '▴' : '▾'}</span>
+            </button>
+          )}
+        </div>
       </header>
 
-      <Headline battle={battle} prices={prices} />
-
-      <div className="sides">
-        <SideBox label="Attacker" side={attacker} mine={mySide?.side === 'attacker' || !!mySide?.mixed} />
-        <SideBox label="Defender" side={defender} mine={mySide?.side === 'defender' || !!mySide?.mixed} />
-      </div>
-
-      <p className="small muted">
-        {battle.roundNumber !== null && `Round ${battle.roundNumber} · `}
-        first to {battle.roundsToWin} rounds
-        {ends && (
-          <>
-            {' · '}
-            <span title="Estimate: assumes the side now leading the round wins every tick and every round it still needs.">
-              Estimate: round ends in ~{formatDuration(ends.round - now)}, battle in ~
-              {formatDuration(ends.battle - now)}
-            </span>
-          </>
-        )}
-      </p>
-      <p className="small">
-        {mySide
-          ? mySide.mixed
-            ? `You fought for both sides, mostly for the ${mySide.side}.`
-            : `You fought for the ${mySide.side} (${battle[mySide.side].country}).`
-          : battle.fought
-            ? 'You fought here; your side could not be determined.'
-            : "You haven't fought here. The damage needed is the same for either side."}
-      </p>
+      <Score battle={battle} />
 
       <div className="pools">
-        <PoolBlock title={SCOPE.round} pool={battle.round} prices={prices} />
-        <PoolBlock title={SCOPE.battle} pool={battle.battle} prices={prices} />
+        <PoolBlock title="Round" pool={battle.round} prices={prices} limit={limit} best={best?.scope === 'round' ? best : null} />
+        <PoolBlock title="Battle" pool={battle.battle} prices={prices} limit={limit} best={best?.scope === 'battle' ? best : null} />
       </div>
+
+      {open && hasDetails && (
+        <div className="details">
+          <PoolDetails title="Active round" pool={battle.round} prices={prices} limit={limit} />
+          <PoolDetails title="Whole battle" pool={battle.battle} prices={prices} limit={limit} />
+        </div>
+      )}
     </article>
   )
 }
 
-function Headline({ battle, prices }: { battle: BattleView; prices: Prices }) {
-  const pools = poolsOf(battle)
-  const best = bestStep(pools)
-  if (best) {
-    return (
-      <p className="headline">
-        {best.tier === null ? (
-          <strong>Any hit earns an item</strong>
-        ) : (
-          <>
-            <strong>{count(best.extra)} more</strong> for <TierTag tier={best.tier} />
-          </>
-        )}
-        <span className="scope">{SCOPE[best.scope]}</span>
-        {best.itemCode !== null && (
-          <span className="headline__item">
-            {itemName(best.itemCode)}, {price(prices[best.itemCode])}
-          </span>
-        )}
-      </p>
-    )
-  }
-  const text =
-    pools.round?.atTop || pools.battle?.atTop
-      ? 'You hold the highest tier available'
-      : pools.round || pools.battle
-        ? 'No loot in the pool yet'
-        : 'Loot could not be loaded'
-  return <p className="headline headline--quiet">{text}</p>
+const MINUTE = 60_000
+
+function EndsIn({ ms }: { ms: number }) {
+  const urgency = ms < 3 * MINUTE ? 'ends ends--now' : ms < 10 * MINUTE ? 'ends ends--soon' : 'ends'
+  return (
+    <span className={urgency} title="Estimate: assumes the side now leading the round wins every tick.">
+      ends ~{formatDuration(ms)}
+    </span>
+  )
 }
 
-function SideBox({ label, side, mine }: { label: string; side: SideView; mine: boolean }) {
+/** Rounds won in the middle; below it, two bars that grow towards the round's total damage. */
+function Score({ battle: { attacker, defender, pointsToWin, roundDamage } }: { battle: BattleView }) {
   return (
-    <div className={mine ? 'side is-mine' : 'side'}>
-      <span className="small muted">
-        {label}
-        {mine && ' · you'}
-      </span>
-      <strong>{side.country}</strong>
-      <span>
-        {side.wins} {side.wins === 1 ? 'round' : 'rounds'} won
-        {side.points !== null && ` · ${side.points} points`}
-      </span>
-      {side.bounty !== null && <span className="small muted">Bounty {side.bounty} per 1,000 damage</span>}
+    <div className="score">
+      <SideName side={attacker} />
+      <strong className="score__rounds" title="Rounds won">
+        {attacker.wins}–{defender.wins}
+      </strong>
+      <SideName side={defender} />
+      {attacker.points !== null && defender.points !== null && (
+        <div className="score__points">
+          <span>{attacker.points}</span>
+          <Bar points={attacker.points} pointsToWin={pointsToWin} />
+          <span className="score__damage" title="Total damage this round">
+            {roundDamage !== null && millions(roundDamage)}
+          </span>
+          <Bar points={defender.points} pointsToWin={pointsToWin} />
+          <span>{defender.points}</span>
+        </div>
+      )}
     </div>
+  )
+}
+
+function SideName({ side }: { side: SideView }) {
+  return (
+    <span className="score__side">
+      <span className="score__country" title={side.country}>
+        {side.country}
+      </span>
+      {side.bounty !== null && (
+        <span className="muted" title="Bounty per million damage">
+          {bounty(side.bounty)}
+        </span>
+      )}
+    </span>
+  )
+}
+
+/** Green at the outer end, red where the round is won; `points` decides how much shows. */
+function Bar({ points, pointsToWin }: { points: number; pointsToWin: number }) {
+  const hidden = `${100 - Math.min(100, (points / pointsToWin) * 100)}%`
+  return (
+    <span className="bar" aria-hidden="true">
+      <span style={{ '--hidden': hidden } as CSSProperties} />
+    </span>
   )
 }

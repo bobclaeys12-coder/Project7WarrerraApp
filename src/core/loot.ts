@@ -1,4 +1,4 @@
-import type { PoolResult, RankEntry, Safety, Step, Tier } from './types'
+import type { PoolResult, RankEntry, Step, Tier } from './types'
 
 const WEAPON_TIER: Record<string, Tier> = { knife: 1, gun: 2, rifle: 3, sniper: 4, tank: 5, jet: 6 }
 const GEAR = /^(?:helmet|chest|pants|boots|gloves)([1-6])$/
@@ -93,15 +93,7 @@ export function evaluatePool({ entries, me, myDamage = 0, players, items }: Pool
   const anyHitEarnsItem =
     damage === 0 && items > players && (everyoneHasItem || players === 0)
 
-  let next: PoolResult['next'] = null
-  if (anyHitEarnsItem) next = { tier: null, extra: 1, itemCode: null }
-  else {
-    for (const step of steps) {
-      if (step.kind === 'reach' && (next === null || step.extra < next.extra)) {
-        next = { tier: step.tier, extra: step.extra, itemCode: step.itemCode }
-      }
-    }
-  }
+  const reachable = steps.filter((step) => step.kind === 'reach')
 
   return {
     damage,
@@ -109,23 +101,11 @@ export function evaluatePool({ entries, me, myDamage = 0, players, items }: Pool
     tier,
     itemCode,
     steps,
-    next,
-    atTop: tier !== null && !steps.some((step) => step.kind === 'reach'),
+    next: reachable.slice(0, 2),
+    atTop: tier !== null && reachable.length === 0,
     anyHitEarnsItem,
-    safety: mine && tier !== null ? safetyOf(entries, mine, tier, cutoffs.get(tier)!) : null,
     items,
     players,
     unknownItems: [...unknown],
-  }
-}
-
-function safetyOf(entries: RankEntry[], mine: RankEntry, tier: Tier, cutoff: RankEntry): Safety {
-  const below = entries.find((entry) => {
-    if (entry.rank <= cutoff.rank) return false
-    return entry.itemCode === null || tierOf(entry.itemCode) !== tier
-  })
-  return {
-    playersToPass: cutoff.rank - mine.rank + 1,
-    lead: below ? mine.damage - below.damage : null,
   }
 }

@@ -6,6 +6,8 @@ track to get and how much more damage each higher tier needs. Unofficial and rea
 - Loot goes by damage rank, both sides combined. The best item goes to rank 1, and so on until
   the pool is empty. The pool grows with total damage.
 - Extra damage = damage of the lowest-ranked player holding a tier, minus yours, plus 1.
+- Battles are ordered by the least extra damage per gold gained (average item price, minus that
+  of the item you are already on track for).
 - All data comes from Warera's public API (`api2.warera.io`). No login, token or server.
 - Your username is stored only in your own browser.
 

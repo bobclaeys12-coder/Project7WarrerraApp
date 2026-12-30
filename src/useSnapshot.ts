@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, createClient } from './api/client'
+import type { Batch } from './api/client'
 import { loadSnapshot, loadStatic, noFacts } from './api/load'
-import type { Facts, Player, SideCache, Snapshot, StaticData } from './api/load'
+import type { Facts, Player, Snapshot, StaticData } from './api/load'
 import { read, write } from './storage'
 
 /** A refresh is about 2 MB, so not more often than this by itself. */
@@ -27,16 +28,20 @@ export function useSnapshot(player: Player | null) {
   const busy = useRef(false)
   const lastTry = useRef(0)
   const facts = useRef<Facts | null>(null)
-  const sides = useRef<SideCache>(new Map())
 
   const load = useCallback(async () => {
     const mine = ++run.current
     busy.current = true
     lastTry.current = Date.now()
     setLoading(true)
+    // Once replaced (another player), stop: every request counts towards Warera's limit.
+    const own: Batch = async (calls) => {
+      if (mine !== run.current) throw new ApiError('Replaced by a newer refresh.')
+      return batch(calls)
+    }
     try {
       facts.current ??= read<Facts>('facts-1') ?? noFacts()
-      const next = await loadSnapshot(batch, await getStatic(), me, sides.current, facts.current)
+      const next = await loadSnapshot(own, await getStatic(), me, facts.current)
       write('facts-1', facts.current)
       if (mine !== run.current) return // a newer refresh, or another player
       setSnapshot(next)
@@ -57,7 +62,6 @@ export function useSnapshot(player: Player | null) {
   }, [load])
 
   useEffect(() => {
-    sides.current = new Map()
     setSnapshot(null)
     void load()
     const check = () => {

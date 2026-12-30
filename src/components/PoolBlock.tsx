@@ -1,30 +1,55 @@
 import type { Pool } from '../api/load'
 import { TIER_NAME } from '../core/loot'
+import { damagePerGold } from '../core/sort'
+import type { BestStep, Prices } from '../core/sort'
 import type { PoolResult, Tier } from '../core/types'
-import { count, itemName, price } from '../format'
+import { brief, count, itemName, price } from '../format'
 
 export function TierTag({ tier }: { tier: Tier }) {
   return <span className={`tier tier--${tier}`}>{TIER_NAME[tier]}</span>
 }
 
-export type Prices = Record<string, number>
+/** Green when my gear costs less than the gold gained, red when it costs more. */
+function ratioClass(perGold: number, limit: number | null): string {
+  if (limit === null) return ''
+  return perGold <= limit ? 'is-profit' : 'is-loss'
+}
+function ratioTitle(perGold: number, limit: number | null): string {
+  const base = 'Damage per gold gained'
+  if (limit === null) return base
+  return `${base}: ${perGold <= limit ? 'profit' : 'loss'} with my gear`
+}
 
+/** My damage and the next two items; `best` marks the step this battle is ordered by. */
 export default function PoolBlock({
   title,
   pool,
   prices,
+  limit,
+  best,
 }: {
   title: string
   pool: Pool | null
   prices: Prices
+  /** damage per gold up to which my gear pays off; null when not known */
+  limit: number | null
+  best: BestStep | null
 }) {
   return (
     <section className="pool">
-      <h3>{title}</h3>
+      <h3>
+        {title}
+        {pool?.ok && (
+          <span className="pool__mine" title="My damage">
+            <span className="sr-only">my damage </span>
+            {count(pool.result.damage)}
+          </span>
+        )}
+      </h3>
       {pool === null ? (
-        <p className="muted">No active round right now.</p>
+        <p className="muted">No active round</p>
       ) : pool.ok ? (
-        <Result result={pool.result} prices={prices} />
+        <NextSteps result={pool.result} prices={prices} limit={limit} best={best} />
       ) : (
         <p className="warn">{pool.message}</p>
       )}
@@ -32,79 +57,99 @@ export default function PoolBlock({
   )
 }
 
-function Result({ result, prices }: { result: PoolResult; prices: Prices }) {
-  const { damage, rank, tier, itemCode, steps, items, players, safety } = result
+function NextSteps({
+  result,
+  prices,
+  limit,
+  best,
+}: {
+  result: PoolResult
+  prices: Prices
+  limit: number | null
+  best: BestStep | null
+}) {
+  const { next, itemCode, anyHitEarnsItem, atTop, unknownItems } = result
+  if (next.length === 0 && !anyHitEarnsItem) {
+    if (atTop) return <p className="muted">Top tier reached</p>
+    return <p className="muted">{unknownItems.length > 0 ? 'Unknown item, see details' : 'No loot yet'}</p>
+  }
   return (
-    <>
-      <dl className="mine">
-        <div>
-          <dt>My damage</dt>
-          <dd>{count(damage)}</dd>
-        </div>
-        <div>
-          <dt>My rank</dt>
-          <dd>{rank === null ? '–' : `#${count(rank)}`}</dd>
-        </div>
-        <div>
-          <dt>On track for</dt>
-          <dd>
-            {itemCode === null ? (
-              'No loot'
-            ) : tier === null ? (
-              `Unknown tier (${itemCode})`
-            ) : (
-              <>
-                <TierTag tier={tier} /> {itemName(itemCode)}
-                <span className="muted small value">{price(prices[itemCode])}</span>
-              </>
+    <ul className="next">
+      {anyHitEarnsItem && <li className={best?.tier === null ? 'is-best' : undefined}>Any hit earns an item</li>}
+      {next.slice(0, anyHitEarnsItem ? 1 : 2).map((step) => {
+        const perGold = damagePerGold(itemCode, step, prices)
+        return (
+          <li key={step.tier} className={best?.tier === step.tier ? 'is-best' : undefined}>
+            <TierTag tier={step.tier} />
+            <strong>+{count(step.extra)}</strong>
+            {perGold !== null && (
+              <span className={`ratio ${ratioClass(perGold, limit)}`} title={ratioTitle(perGold, limit)}>
+                {brief(perGold)}/g
+              </span>
             )}
-          </dd>
-        </div>
-      </dl>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
 
-      {result.anyHitEarnsItem && (
-        <p className="good">There are more items than players: any hit currently earns an item.</p>
-      )}
-
+/** Everything else about a pool, shown on request. */
+export function PoolDetails({
+  title,
+  pool,
+  prices,
+  limit,
+}: {
+  title: string
+  pool: Pool | null
+  prices: Prices
+  limit: number | null
+}) {
+  if (!pool?.ok) return null
+  const { steps, itemCode, unknownItems } = pool.result
+  return (
+    <section>
+      <h3>{title}</h3>
       {steps.length > 0 && (
         <ul className="steps">
-          {steps.map((step) => (
-            <li key={step.tier} className={step.kind === 'absent' ? 'is-absent' : undefined}>
-              <TierTag tier={step.tier} />
-              {step.kind === 'reach' ? (
-                <>
-                  <strong>+{count(step.extra)}</strong>
+          {steps.map((step) => {
+            if (step.kind === 'absent') {
+              return (
+                <li key={step.tier}>
+                  <TierTag tier={step.tier} />
+                  <span className="muted">Not in the pool yet</span>
+                </li>
+              )
+            }
+            const perGold = damagePerGold(itemCode, step, prices)
+            return (
+              <li key={step.tier}>
+                <TierTag tier={step.tier} />
+                <span>
+                  <strong>+{count(step.extra)}</strong>{' '}
                   <span className="muted">
-                    #{count(step.cutoffRank)} has {count(step.cutoffDamage)}
-                  </span>
-                  <span className="muted value">
+                    to pass #{count(step.cutoffRank)} ({count(step.cutoffDamage)})
+                    <br />
                     {itemName(step.itemCode)}, {price(prices[step.itemCode])}
+                    {perGold !== null && (
+                      <>
+                        {' · '}
+                        <span className={ratioClass(perGold, limit)} title={ratioTitle(perGold, limit)}>
+                          {count(perGold)} dmg/g
+                        </span>
+                      </>
+                    )}
                   </span>
-                </>
-              ) : (
-                <span className="muted">Not in the pool yet</span>
-              )}
-            </li>
-          ))}
+                </span>
+              </li>
+            )
+          })}
         </ul>
       )}
-
-      {safety && (
-        <p className="muted small">
-          You keep this tier until {count(safety.playersToPass)}{' '}
-          {safety.playersToPass === 1 ? 'player passes' : 'players pass'} you
-          {safety.lead !== null && `; the first one below it is ${count(safety.lead)} behind`}.
-        </p>
+      {unknownItems.length > 0 && (
+        <p className="warn">Unknown items in this pool: {unknownItems.join(', ')}. Their tier is not counted.</p>
       )}
-      {result.unknownItems.length > 0 && (
-        <p className="warn small">
-          Unknown items in this pool: {result.unknownItems.join(', ')}. Their tier is not counted.
-        </p>
-      )}
-      <p className="muted small">
-        {count(items)} {items === 1 ? 'item' : 'items'} for {count(players)}{' '}
-        {players === 1 ? 'player' : 'players'}
-      </p>
-    </>
+    </section>
   )
 }

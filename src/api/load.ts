@@ -1,5 +1,5 @@
 import { evaluatePool, isConsistent, poolSize } from '../core/loot'
-import { estimateEnds } from '../core/time'
+import { estimateRoundEnd } from '../core/time'
 import type { RoundRules } from '../core/time'
 import type { PoolResult, RankEntry, Side } from '../core/types'
 import { ApiError } from './client'
@@ -24,7 +24,6 @@ interface ApiBattle {
   type?: string
   attacker: ApiSide
   defender: ApiSide
-  roundsToWin: number
   currentRound?: {
     _id: string
     number: number
@@ -71,12 +70,13 @@ export interface BattleView {
   type: string
   attacker: SideView
   defender: SideView
-  roundsToWin: number
-  roundNumber: number | null
-  ends: { round: number; battle: number } | null
+  /** points that win a round */
+  pointsToWin: number
+  /** both sides together; null when there is no active round */
+  roundDamage: number | null
+  /** estimated end of the active round, epoch ms */
+  roundEnds: number | null
   fought: boolean
-  /** side I fought on; `mixed` when I also hit for the other one. Null when not known. */
-  mySide: { side: Side; mixed: boolean } | null
   /** null when there is no active round */
   round: Pool | null
   battle: Pool
@@ -147,7 +147,6 @@ export async function findPlayer(batch: Batch, username: string): Promise<Player
 
 interface RankingJob {
   input: { battleId: string } | { roundId: string }
-  side: Side | 'merged'
   /** decides after each page whether to go on */
   needsMore: (entries: RankEntry[]) => boolean
   entries: RankEntry[]
@@ -159,10 +158,9 @@ interface RankingJob {
 
 const job = (
   input: RankingJob['input'],
-  side: RankingJob['side'],
   needsMore: RankingJob['needsMore'],
 ): RankingJob => ({
-  input, side, needsMore, entries: [], players: 0, cursor: null, done: false, failed: false,
+  input, needsMore, entries: [], players: 0, cursor: null, done: false, failed: false,
 })
 
 /** Loads all rankings page by page, combining the next page of each in one batch. */
@@ -177,7 +175,7 @@ async function runJobs(batch: Batch, jobs: RankingJob[]): Promise<void> {
           ...j.input,
           dataType: 'damage',
           type: 'user',
-          side: j.side,
+          side: 'merged', // both sides combined, as the loot is
           limit: 100,
           ...(j.cursor ? { cursor: j.cursor } : {}),
         },
@@ -282,14 +280,10 @@ function itemsShown(pool: Pool | null): string[] {
 
 /* ------------------------------------------------------------- one refresh */
 
-/** Remembers my side per battle, so it is only looked up again after new hits. */
-export type SideCache = Map<string, { damage: number; mySide: BattleView['mySide'] }>
-
 export async function loadSnapshot(
   batch: Batch,
   { rules, countries }: StaticData,
   me: string | null,
-  sides: SideCache = new Map(),
   facts: Facts = noFacts(),
   now: () => number = Date.now,
 ): Promise<Snapshot> {
@@ -319,45 +313,19 @@ export async function loadSnapshot(
       round,
       summaryFailed,
       myTotal,
-      battleJob: job({ battleId: battle._id }, 'merged', (entries) =>
+      battleJob: job({ battleId: battle._id }, (entries) =>
         lootLeft(entries) ||
         (myTotal > 0 && !foundMe(entries) && entries.at(-1)!.damage >= myTotal),
       ),
       // My round damage is only known from this list, so look until I am found.
       roundJob: round
-        ? job({ roundId: round._id }, 'merged', (entries) =>
+        ? job({ roundId: round._id }, (entries) =>
             lootLeft(entries) || (myTotal > 0 && !foundMe(entries)),
           )
         : null,
     }
   })
   await runJobs(batch, plans.flatMap((p) => (p.roundJob ? [p.battleJob, p.roundJob] : [p.battleJob])))
-
-  /*
-   * Which side did I fight on? One side always holds at least half of my
-   * damage, so each side's list can stop once it drops below that.
-   */
-  const lookups = plans.flatMap((p) => {
-    if (!me || p.myTotal === 0 || sides.get(p.battle._id)?.damage === p.myTotal) return []
-    const ranked = p.battleJob.entries.find((entry) => entry.user === me)?.damage ?? p.myTotal
-    const more = (entries: RankEntry[]) =>
-      !entries.some((entry) => entry.user === me) && entries.at(-1)!.damage >= ranked / 2
-    const input = { battleId: p.battle._id }
-    return [
-      { p, ranked, attacker: job(input, 'attacker', more), defender: job(input, 'defender', more) },
-    ]
-  })
-  await runJobs(batch, lookups.flatMap((l) => [l.attacker, l.defender]))
-  for (const { p, ranked, attacker, defender } of lookups) {
-    const on = (j: RankingJob) => j.entries.find((entry) => entry.user === me)?.damage ?? 0
-    const a = on(attacker)
-    const d = on(defender)
-    if (a + d === 0) continue // not in the lists yet; try again next time
-    sides.set(p.battle._id, {
-      damage: p.myTotal,
-      mySide: { side: a >= d ? 'attacker' : 'defender', mixed: Math.max(a, d) < ranked },
-    })
-  }
 
   const at = now()
   const views = plans.map(({ battle, round, summaryFailed, myTotal, battleJob, roundJob }): BattleView => {
@@ -381,16 +349,13 @@ export async function loadSnapshot(
       type: battle.type ?? '',
       attacker: side('attacker'),
       defender: side('defender'),
-      roundsToWin: battle.roundsToWin,
-      roundNumber: round?.number ?? null,
-      ends: round
-        ? estimateEnds(
+      pointsToWin: rules.pointsToWin,
+      roundDamage: round ? roundDamage : null,
+      roundEnds: round
+        ? estimateRoundEnd(
             {
               attackerPoints: round.attacker.points,
               defenderPoints: round.defender.points,
-              attackerWins: battle.attacker.wonRoundsCount,
-              defenderWins: battle.defender.wonRoundsCount,
-              roundsToWin: battle.roundsToWin,
               nextTickAt: Number.isNaN(nextTick) ? null : nextTick,
               now: at,
             },
@@ -398,7 +363,6 @@ export async function loadSnapshot(
           )
         : null,
       fought: myTotal > 0 || inRanking,
-      mySide: sides.get(battle._id)?.mySide ?? null,
       round: roundJob
         ? summaryFailed && !roundJob.entries.some((e) => e.user === me)
           ? unknownMe

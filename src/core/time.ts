@@ -25,9 +25,6 @@ export function ticksToWin(leader: number, total: number, rules: RoundRules): nu
 export interface TimeInput {
   attackerPoints: number
   defenderPoints: number
-  attackerWins: number
-  defenderWins: number
-  roundsToWin: number
   /** epoch ms */
   nextTickAt: number | null
   now: number
@@ -35,23 +32,17 @@ export interface TimeInput {
 
 /**
  * Same method as the game: assume whoever leads the round wins every tick.
- * For the battle, assume that side then also wins the rounds it still needs.
- * Returns epoch ms; both are estimates.
+ * Returns epoch ms.
  */
-export function estimateEnds(input: TimeInput, rules: RoundRules): { round: number; battle: number } {
+export function estimateRoundEnd(input: TimeInput, rules: RoundRules): number {
   const { attackerPoints, defenderPoints, now } = input
-  const attackerLeads = attackerPoints >= defenderPoints
   const ticks = ticksToWin(
     Math.max(attackerPoints, defenderPoints),
     attackerPoints + defenderPoints,
     rules,
   )
   const firstTick = Math.max(input.nextTickAt ?? now + TICK_MS, now)
-  const round = firstTick + Math.max(0, ticks - 1) * TICK_MS
-
-  const winsAfter = (attackerLeads ? input.attackerWins : input.defenderWins) + 1
-  const roundsLeft = Math.max(0, input.roundsToWin - winsAfter)
-  return { round, battle: round + roundsLeft * ticksToWin(0, 0, rules) * TICK_MS }
+  return firstTick + Math.max(0, ticks - 1) * TICK_MS
 }
 
 export function formatDuration(ms: number): string {
