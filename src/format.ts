@@ -17,6 +17,9 @@ const smallMoney = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 2 
 export const coins = (value: number): string =>
   value >= 100 ? count(value) : smallMoney.format(value)
 
+/** Always two decimals under 100, to compare amounts in a row: 4.34, 39.04, 117. */
+export const worth = (value: number): string => (value >= 100 ? count(value) : value.toFixed(2))
+
 const money = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
 export const price = (value: number | undefined): string =>
   value === undefined ? 'price unknown' : `avg. price ${money.format(value)}`

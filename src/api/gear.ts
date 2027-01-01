@@ -33,6 +33,13 @@ interface ApiSkill {
 const positive = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0
 
+/** What one scrap is worth on the market now; null when Warera does not say. */
+export async function loadScrapPrice(batch: Batch): Promise<number | null> {
+  const [market] = await batch([{ name: 'itemTrading.getPrices', input: {} }])
+  const value = market?.ok ? (market.data as Record<string, unknown>).scraps : null
+  return positive(value) ? value : null
+}
+
 export async function loadGear(
   batch: Batch,
   player: string,

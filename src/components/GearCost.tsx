@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ApiError } from '../api/client'
-import { loadGear } from '../api/gear'
+import { loadGear, loadScrapPrice } from '../api/gear'
 import type { GearSnapshot } from '../api/gear'
 import type { Player } from '../api/load'
 import { BATTLE_BONUS, gearCost, limitsOf, parsePercent } from '../core/gear'
@@ -8,6 +8,7 @@ import type { Limits } from '../core/gear'
 import { TIER_NAME, tierOf } from '../core/loot'
 import { brief, coins, count, itemName } from '../format'
 import { read, write } from '../storage'
+import ScrapValues from './ScrapValues'
 import { batch } from '../useSnapshot'
 
 const AMMO_NAME: Record<string, string> = { lightAmmo: 'Light ammo', ammo: 'Ammo', heavyAmmo: 'Heavy ammo' }
@@ -30,8 +31,22 @@ export default function GearCost({
   const [gear, setGear] = useState<GearSnapshot | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  /** coins per scrap; the last known one until Warera answers */
+  const [scrapPrice, setScrapPrice] = useState(() => read<number>('scrap-price'))
   /** my highest battle bonus, as typed */
   const [bestText, setBestText] = useState(() => read<string>('best-bonus') ?? '')
+
+  const refreshScraps = useCallback(async () => {
+    try {
+      const next = await loadScrapPrice(batch)
+      if (next === null) return
+      write('scrap-price', next)
+      setScrapPrice(next)
+    } catch {
+      // keep the last known price
+    }
+  }, [])
+  useEffect(() => void refreshScraps(), [refreshScraps])
 
   const calculate = useCallback(async () => {
     setBusy(true)
@@ -55,11 +70,11 @@ export default function GearCost({
 
   const bestPercent = parsePercent(bestText)
   const { cost, best, limits } = useMemo(() => {
-    const costAt = (bonus: number) => gear && gearCost(gear.stats, gear.pieces, gear.ammo, gear.prices, bonus)
+    const costAt = (bonus: number) => gear && gearCost(gear.stats, gear.pieces, gear.ammo, gear.prices, bonus, scrapPrice)
     const cost = costAt(BATTLE_BONUS)
     const best = bestPercent === null ? null : costAt(bestPercent / 100)
     return { cost, best, limits: cost && limitsOf(cost, best) }
-  }, [gear, bestPercent])
+  }, [gear, bestPercent, scrapPrice])
   useEffect(() => onLimits(limits), [limits, onLimits])
 
   const headline = cost
@@ -72,7 +87,7 @@ export default function GearCost({
 
   return (
     <div className="panel gear-panel">
-    <details>
+    <details onToggle={(event) => event.currentTarget.open && void refreshScraps()}>
       <summary>
         <span>
           My gear at {Math.round(BATTLE_BONUS * 100)}%: <strong>{headline}</strong>
@@ -126,10 +141,12 @@ export default function GearCost({
             {Math.round(BATTLE_BONUS * 100)}% battle bonus.
             {gear.pillPercent !== 0 &&
               ` Includes the ${gear.pillPercent > 0 ? '+' : ''}${gear.pillPercent}% attack of the pill active at that moment, but not its price.`}{' '}
+            {scrapPrice !== null && 'The scraps you get when an item breaks are already taken off. '}
             Food and bounty are not included. Average market prices of {new Date(gear.at).toLocaleDateString()}.
           </p>
         </>
       )}
+      {scrapPrice !== null && <ScrapValues price={scrapPrice} />}
       <button type="button" onClick={() => void calculate()} disabled={busy}>
         {busy ? 'Calculating…' : 'Recalculate with the gear I wear now'}
       </button>

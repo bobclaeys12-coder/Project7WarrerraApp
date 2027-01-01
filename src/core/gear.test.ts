@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { loadGear } from '../api/gear'
 import type { Batch, Reply } from '../api/client'
 import { coins, millions } from '../format'
+import { scrapsOf } from './scraps'
 import { damagePerHit, gearCost, limitsOf, parsePercent, verdictOf } from './gear'
 
 const stats = { attack: 1000, criticalChance: 50, criticalDamages: 200, precision: 90, dodge: 40 }
@@ -36,6 +37,27 @@ describe('gear cost', () => {
   })
   it('gives no total when a price is missing', () => {
     expect(gearCost(stats, pieces, null, { sniper: 60 })).toMatchObject({ per1k: null, breakEven: null })
+  })
+})
+
+describe('scraps', () => {
+  it('follows the game: a third is left of a worn-out item', () => {
+    expect(([1, 2, 3, 4, 5, 6] as const).map((t) => scrapsOf(t, 1))).toEqual([6, 18, 54, 162, 486, 1458])
+    expect(([1, 2, 3, 4, 5, 6] as const).map((t) => scrapsOf(t, 0))).toEqual([2, 6, 18, 54, 162, 486])
+    expect(scrapsOf(4, 0.5)).toBe(108)
+    expect(scrapsOf(2, 0.99)).toBe(17) // 17.88, rounded down
+  })
+  it('takes the scraps of worn gear off its price, not off ammo', () => {
+    const pieces = [
+      { slot: 'weapon', code: 'sniper', maxState: 100 },
+      { slot: 'boots', code: 'boots5', maxState: 100 },
+    ]
+    const prices = { sniper: 60, boots5: 180, ammo: 0.5 }
+    const cost = gearCost(stats, pieces, 'ammo', prices, 0.15, 0.25)
+    expect(cost.lines.map((l) => l.scraps)).toEqual([13.5, 40.5, 0])
+    // (60 - 13.5) / 100, and (180 - 40.5) / 100 × 60% not dodged
+    expect(cost.lines.map((l) => l.perHit)).toEqual([expect.closeTo(0.465), expect.closeTo(0.837), 0.5])
+    expect(cost.breakEven!).toBeGreaterThan(gearCost(stats, pieces, 'ammo', prices).breakEven!)
   })
 })
 

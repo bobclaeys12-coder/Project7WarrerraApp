@@ -1,3 +1,5 @@
+import { wornValue } from './scraps'
+
 /**
  * What it costs to deal damage with a set of gear.
  *
@@ -38,7 +40,9 @@ export function damagePerHit(stats: GearStats): number {
 export interface CostLine {
   slot: string
   code: string
-  /** average coins per hit; null when its price is not known */
+  /** coins for its scraps once worn out; 0 for ammo or without a scrap price */
+  scraps: number
+  /** average coins per hit, after those scraps; null when its price is not known */
   perHit: number | null
 }
 
@@ -59,13 +63,16 @@ export function gearCost(
   prices: Record<string, number>,
   /** as a fraction: 0.15 is +15% */
   bonus: number = BATTLE_BONUS,
+  /** coins per scrap; null leaves the scraps out */
+  scrapPrice: number | null = null,
 ): GearCost {
   const lines = pieces.map(({ slot, code, maxState }): CostLine => {
     const price = prices[code]
     const wear = slot === 'weapon' ? 1 : 1 - share(stats.dodge)
-    return { slot, code, perHit: price === undefined ? null : (price / maxState) * wear }
+    const scraps = wornValue(code, scrapPrice)
+    return { slot, code, scraps, perHit: price === undefined ? null : ((price - scraps) / maxState) * wear }
   })
-  if (ammo !== null) lines.push({ slot: 'ammo', code: ammo, perHit: prices[ammo] ?? null })
+  if (ammo !== null) lines.push({ slot: 'ammo', code: ammo, scraps: 0, perHit: prices[ammo] ?? null })
 
   const damage = damagePerHit(stats) * (1 + bonus)
   let total: number | null = 0
