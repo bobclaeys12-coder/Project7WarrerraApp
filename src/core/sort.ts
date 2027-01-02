@@ -18,15 +18,39 @@ interface Pools {
   battle: PoolResult | null
 }
 
+export interface StepValue {
+  /** extra damage per extra gold */
+  perGold: number
+  /** the lower tier this continues from; null when it counts from what I have now */
+  from: Tier | null
+}
+
 /**
- * Extra damage per gold gained on top of the item I am on track for now.
- * Null when a price is missing or the step would not gain anything.
+ * What it costs to go on to this step: the extra damage per extra gold compared with stopping at
+ * a lower tier of `steps`, or with stopping now. A higher item replaces the lower one.
+ * The strictest comparison counts. That is normally the tier just below, but when that tier is
+ * itself poor value it would make this step look almost free, so then a lower stop counts.
+ * Null when a price is missing or a cheaper stop already gives as much gold.
  */
-export function damagePerGold(current: string | null, step: ReachStep, prices: Prices): number | null {
+export function stepValue(
+  current: string | null,
+  step: ReachStep,
+  steps: PoolResult['steps'],
+  prices: Prices,
+): StepValue | null {
   const now = current === null ? 0 : prices[current]
   const then = prices[step.itemCode]
   if (now === undefined || then === undefined || then <= now) return null
-  return step.extra / (then - now)
+  let value: StepValue = { perGold: step.extra / (then - now), from: null }
+  for (const lower of steps) {
+    if (lower.kind !== 'reach' || lower.tier >= step.tier) continue
+    const gold = prices[lower.itemCode]
+    if (gold === undefined || gold <= now) continue
+    if (gold >= then) return null
+    const perGold = (step.extra - lower.extra) / (then - gold)
+    if (perGold > value.perGold) value = { perGold, from: lower.tier }
+  }
+  return value
 }
 
 /** Known ratios first, lowest first; without a ratio, by damage alone. */
@@ -47,7 +71,7 @@ export function bestStep({ round, battle }: Pools, prices: Prices): BestStep | n
       scope,
       tier: step.tier,
       extra: step.extra,
-      perGold: damagePerGold(pool.itemCode, step, prices),
+      perGold: stepValue(pool.itemCode, step, pool.next, prices)?.perGold ?? null,
     }))
   }
   return [...optionsIn('battle', battle), ...optionsIn('round', round)].sort(compareSteps)[0] ?? null

@@ -2,8 +2,8 @@ import type { Pool } from '../api/load'
 import { verdictOf } from '../core/gear'
 import type { Limits, Verdict } from '../core/gear'
 import { TIER_NAME } from '../core/loot'
-import { damagePerGold } from '../core/sort'
-import type { BestStep, Prices } from '../core/sort'
+import { stepValue } from '../core/sort'
+import type { BestStep, Prices, StepValue } from '../core/sort'
 import type { PoolResult, Tier } from '../core/types'
 import { brief, count, itemName, price } from '../format'
 
@@ -20,8 +20,8 @@ function ratioClass(perGold: number, limits: Limits | null): string {
   const verdict = verdictOf(perGold, limits)
   return verdict === null ? '' : VERDICT[verdict].className
 }
-function ratioTitle(perGold: number, limits: Limits | null): string {
-  const base = 'Damage per gold gained'
+function ratioTitle({ perGold, from }: StepValue, limits: Limits | null): string {
+  const base = from === null ? 'Damage per gold gained' : `Extra damage per extra gold, going on from ${TIER_NAME[from]}`
   const verdict = verdictOf(perGold, limits)
   if (verdict === null) return base
   if (verdict === 'loss' && limits?.cheaper == null) return `${base}: the loot does not pay for my gear`
@@ -85,14 +85,14 @@ function NextSteps({
     <ul className="next">
       {anyHitEarnsItem && <li className={best?.tier === null ? 'is-best' : undefined}>Any hit earns an item</li>}
       {next.slice(0, anyHitEarnsItem ? 1 : 2).map((step) => {
-        const perGold = damagePerGold(itemCode, step, prices)
+        const value = stepValue(itemCode, step, next, prices)
         return (
           <li key={step.tier} className={best?.tier === step.tier ? 'is-best' : undefined}>
             <TierTag tier={step.tier} />
             <strong>+{count(step.extra)}</strong>
-            {perGold !== null && (
-              <span className={`ratio ${ratioClass(perGold, limits)}`} title={ratioTitle(perGold, limits)}>
-                {brief(perGold)}/g
+            {value !== null && (
+              <span className={`ratio ${ratioClass(value.perGold, limits)}`} title={ratioTitle(value, limits)}>
+                {brief(value.perGold)}/g
               </span>
             )}
           </li>
@@ -130,7 +130,7 @@ export function PoolDetails({
                 </li>
               )
             }
-            const perGold = damagePerGold(itemCode, step, prices)
+            const value = stepValue(itemCode, step, steps, prices)
             return (
               <li key={step.tier}>
                 <TierTag tier={step.tier} />
@@ -140,12 +140,13 @@ export function PoolDetails({
                     to pass #{count(step.cutoffRank)} ({count(step.cutoffDamage)})
                     <br />
                     {itemName(step.itemCode)}, {price(prices[step.itemCode])}
-                    {perGold !== null && (
+                    {value !== null && (
                       <>
                         {' · '}
-                        <span className={ratioClass(perGold, limits)} title={ratioTitle(perGold, limits)}>
-                          {count(perGold)} dmg/g
+                        <span className={ratioClass(value.perGold, limits)} title={ratioTitle(value, limits)}>
+                          {count(value.perGold)} dmg/g
                         </span>
+                        {value.from !== null && ` from ${TIER_NAME[value.from]}`}
                       </>
                     )}
                   </span>

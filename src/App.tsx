@@ -5,6 +5,8 @@ import GearCost from './components/GearCost'
 import PlayerForm from './components/PlayerForm'
 import TierChart from './components/TierChart'
 import type { Limits } from './core/gear'
+import { markOpened, openedState } from './core/opened'
+import type { Opened } from './core/opened'
 import { compareBattles } from './core/sort'
 import { formatDuration } from './core/time'
 import { read, write } from './storage'
@@ -16,6 +18,8 @@ export default function App() {
   const { snapshot, error, loading, refresh } = useSnapshot(player)
   /** which damage per gold is worth it with my gear; null when not known */
   const [limits, setLimits] = useState<Limits | null>(null)
+  /** battles I opened in the game */
+  const [opened, setOpened] = useState<Opened>(() => read<Opened>('opened') ?? {})
   const [now, setNow] = useState(Date.now)
 
   useEffect(() => {
@@ -94,7 +98,19 @@ export default function App() {
         )}
         <div className="cards">
           {battles.map((battle) => (
-            <BattleCard key={battle.id} battle={battle} prices={snapshot!.prices} limits={limits} now={time} />
+            <BattleCard
+              key={battle.id}
+              battle={battle}
+              prices={snapshot!.prices}
+              limits={limits}
+              now={time}
+              opened={openedState(opened, battle.id, time)}
+              onOpen={() => {
+                const next = markOpened(opened, battle.id, Date.now())
+                setOpened(next)
+                write('opened', next)
+              }}
+            />
           ))}
         </div>
         {snapshot && (

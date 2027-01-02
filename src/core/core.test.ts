@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import fixture from './finished-battle.fixture.json'
 import { evaluatePool, isConsistent, poolSize, tierOf } from './loot'
-import { bestStep, compareBattles, damagePerGold } from './sort'
+import { bestStep, compareBattles, stepValue } from './sort'
 import { estimateRoundEnd, formatDuration, ticksToWin } from './time'
 import type { PoolResult, RankEntry, ReachStep, Tier } from './types'
 
@@ -166,9 +166,29 @@ describe('sorting', () => {
 
   it('has no ratio when a price is missing or nothing is gained', () => {
     const step = reach(3, 5000, 'rifle')
-    expect(damagePerGold(null, step, {})).toBeNull()
-    expect(damagePerGold('boots2', step, { rifle: 14 })).toBeNull()
-    expect(damagePerGold('boots2', step, { rifle: 4, boots2: 4 })).toBeNull()
+    expect(stepValue(null, step, [], {})).toBeNull()
+    expect(stepValue('boots2', step, [], { rifle: 14 })).toBeNull()
+    expect(stepValue('boots2', step, [], { rifle: 4, boots2: 4 })).toBeNull()
+  })
+
+  it('counts only the extra step from the tier below', () => {
+    const [toGreen, toBlue] = [reach(2, 1000, 'gun'), reach(3, 12_000, 'rifle')]
+    const gold = { gun: 4.4, rifle: 13 }
+    expect(stepValue(null, toGreen, [toGreen, toBlue], gold)).toEqual({ perGold: 1000 / 4.4, from: null })
+    const blue = stepValue(null, toBlue, [toGreen, toBlue], gold)
+    expect(blue?.from).toBe(2)
+    expect(blue?.perGold).toBeCloseTo(1279.07, 2)
+  })
+
+  it('does not call a step cheap because the tier below it is poor value', () => {
+    // From green alone: 100 damage for 9 gold. But nobody gets there without the first 12,000.
+    const [toGreen, toBlue] = [reach(2, 12_000, 'gun'), reach(3, 12_100, 'rifle')]
+    expect(stepValue(null, toBlue, [toGreen, toBlue], { gun: 4, rifle: 13 })).toEqual({ perGold: 12_100 / 13, from: null })
+  })
+
+  it('has no ratio when a cheaper tier already gives as much gold', () => {
+    const [toGreen, toBlue] = [reach(2, 1000, 'gun'), reach(3, 12_000, 'rifle')]
+    expect(stepValue(null, toBlue, [toGreen, toBlue], { gun: 13, rifle: 13 })).toBeNull()
   })
 
   it('orders: free item, by ratio, without price, at the top, unknown', () => {
